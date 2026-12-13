@@ -39,6 +39,9 @@ const STANDARD_PROPS = {
   useRemoteAccess: (() => false) as never,
   // A menu binding shaped like the public UseContextMenu, which neither component reads.
   useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+  // Renderer-provided document hooks added to GlobalStandardProps in 0.3.0; the row ignores them too.
+  useDocumentPortal: (() => () => null) as never,
+  useDocumentViewport: (() => ({ width: 0, height: 0 })) as never,
 }
 
 interface Harness {

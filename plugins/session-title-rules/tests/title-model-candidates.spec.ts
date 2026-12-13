@@ -9,7 +9,7 @@
  * failed for one provider, and an effort list taken from the model.
  */
 import { describe, expect, it } from 'vitest'
-import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { titleEffortChoices, titleModelCandidates, titleRouteKey } from '../src/client/controller.ts'
 
 function group(
@@ -141,7 +141,7 @@ describe('titleModelCandidates', () => {
   })
 
   it('treats a wholly failed directory as no options rather than an error', () => {
-    // `modelCatalog` reports provider-local failures beside usable groups; a
+    // `models/catalog` reports provider-local failures beside usable groups; a
     // failed provider contributes no routes at all, and its stored route still
     // has to be selectable so it can be cleared.
     const stored = { provider: 'broken-gateway', model: 'some-model' }

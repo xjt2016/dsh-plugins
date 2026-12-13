@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { SandboxProvider, type ConfinedArgv, type SandboxMode as PolicyMode, type SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
-import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { apply, Config } from '../src/index.ts'
 import { DevcontainerShellExecutor } from '../src/shell.ts'
 import { repoRegistry } from '../src/registry.ts'
@@ -59,7 +58,17 @@ async function contextWith(mode: PolicyMode = 'danger-full-access'): Promise<{
   sandbox: PassthroughSandbox
 }> {
   const ctx = new Context()
-  await ctx.plugin(SessionProjectionRegistry)
+  // 0.3.0's SandboxPolicyService injects `sessionProjections`; these tests never
+  // drive a Session projection, so a handle reporting no override is enough.
+  await ctx.plugin((child: Context) => {
+    child.provide('sessionProjections' as string, {
+      register: async () => ({
+        stateOf: () => null,
+        readerFor: () => () => null,
+        dispose: async () => {},
+      }),
+    })
+  })
   await ctx.plugin(PassthroughSandbox)
   await ctx.plugin(SandboxPolicyService, { mode })
   await ctx.plugin(FakeSubprocess)

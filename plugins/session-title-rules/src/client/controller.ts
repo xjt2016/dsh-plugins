@@ -8,7 +8,7 @@
  * plus an effort whose legal values depend on the chosen model. Staging the
  * choice is simpler than teaching a text-field model about a pair invariant.
  *
- * The model directory comes from `remote.session.modelCatalog()` — the same
+ * The model directory comes from `remote.models.catalog()` — the same
  * source the composer's model picker reads — so a route selectable here is by
  * construction a route the LLM seam will accept. The directory is advisory by
  * design, so a saved route that disappeared from it stays visible (selectable
@@ -16,7 +16,7 @@
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { ModelCatalogModel, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelCatalogModel, ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsFormShell } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -368,7 +368,7 @@ export class TitleModelSectionController {
     this.catalogStatus = 'loading'
     this.catalogPartial = false
     this.publish()
-    const response = await this.ctx.remote.session.modelCatalog()
+    const response = await this.ctx.remote.models.catalog()
     // Same narrowing gap as `save()`: `dispose()` may land during the await.
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     if (generation !== this.catalogGeneration || this.disposed) return

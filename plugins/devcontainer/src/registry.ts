@@ -9,7 +9,7 @@
  * the same process — or a reloaded plugin — inherit another's.
  * @module @banzhe/dsh-devcontainer/registry
  */
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { RepoContainerRegistry } from './config-loader.ts'
 import { HOST_MOUNT_DEFAULTS, hostMountPlan, hostMountRejections } from './host-mounts.ts'
 import type { ContainerOptions, HostMount, HostMountsConfig } from './types.ts'
@@ -19,6 +19,7 @@ const DEFAULT = new RepoContainerRegistry()
 
 /** The composition root one context belongs to. */
 function rootOf(scope: Context | object): object {
+  if (Context.is(scope)) return scope[Context.root]
   const root: unknown = (scope as { root?: unknown }).root
   return typeof root === 'object' && root !== null ? root : scope
 }

@@ -301,6 +301,6 @@ async function modelRoute(ctx: Context, sessionId: string): Promise<ModelSelecti
 function selectionOf(ctx: Context, sessionId: string): ModelSelection | null {
   const session = ctx.sessions.get(SessionId(sessionId))
   if (session === undefined) return null
-  const { values } = ctx.sessionProjections.snapshot(session, ['modelSelection'])
+  const { values } = ctx.sessionProjections.getProjections(session, ['modelSelection'])
   return values.modelSelection?.next ?? null
 }

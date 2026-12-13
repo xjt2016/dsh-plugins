@@ -14,8 +14,10 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
-// Type-only: the `ctx.uiSession` status source merge the presenter subscribes to.
+// Type-only: the `ctx.uiSession` service the status table is mounted beneath.
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+// Type-only: declares `ctx.uiSession.sessionStatus`, the status source the presenter subscribes to.
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 // Type-only: the `ctx.uiWorkspace` service a notification click navigates through.
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 // Type-only: pulls the SlotRegistry service merge (ctx.slots).
@@ -35,7 +37,17 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-export const inject = ['sessions', 'uiSession', 'uiWorkspace', 'workspaces', 'locale', 'slots']
+export const inject = [
+  'sessions',
+  'uiSession',
+  // A separate service since 0.3.0: reading ctx.uiSession.sessionStatus without
+  // injecting it is rejected by Cordis at runtime.
+  'uiSession.sessionStatus',
+  'uiWorkspace',
+  'workspaces',
+  'locale',
+  'slots',
+]
 
 /** Plugin id, stamped onto the injected stylesheet for HMR bookkeeping. */
 const PLUGIN_ID = '@banzhe/dsh-app-notification'

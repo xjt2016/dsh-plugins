@@ -133,7 +133,7 @@ export class FakePtc extends PtcRuntime {
 
   run(spec: PtcRunSpec): Promise<PtcRunResult> {
     this.runs.push(spec)
-    return Promise.resolve({ logs: [] })
+    return Promise.resolve({ output: [] })
   }
 }
 
@@ -376,7 +376,10 @@ export function fakeContainer(): FakeContainer {
       })
       return { stdin, stdout: new PassThrough(), stderr: new PassThrough(), exited, kill: () => {} }
     }
-    directory ??= mkdtempSync(join(tmpdir(), 'dsh-devcontainer-helper-'))
+    // macOS tmpdir() is /var (a symlink to /private/var). The helper's
+    // "run as main" guard compares import.meta.url with process.argv[1], so
+    // stage it under the real path, as a Linux container's /tmp would be.
+    directory ??= mkdtempSync(join(realpathSync(tmpdir()), 'dsh-devcontainer-helper-'))
     const script = join(directory, `helper-${spawns.length}.mjs`)
     writeFileSync(script, staged, 'utf8')
     const child = spawnProcess(process.execPath, [script], {

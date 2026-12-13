@@ -6,7 +6,7 @@
  */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
 export interface WireCatalogEntry {
@@ -88,7 +88,7 @@ export function sessionStatusOf(
 ): SessionStatusSnapshot {
   const status = new Map<SessionId, SessionStatus>(
     rows.filter(row => row.completed === true).map(row => [row.id, {
-      running: undefined, pendingInteraction: undefined, completionUnread: true,
+      running: undefined, pendingInteraction: undefined, completionUnread: true, completionFailed: false,
     } satisfies SessionStatus]),
   )
   for (const [id, value] of Object.entries(running)) {
@@ -97,6 +97,7 @@ export function sessionStatusOf(
       running: value,
       pendingInteraction: base?.pendingInteraction ?? undefined,
       completionUnread: base?.completionUnread ?? false,
+      completionFailed: base?.completionFailed ?? false,
     })
   }
   return status

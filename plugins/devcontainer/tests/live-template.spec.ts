@@ -107,6 +107,7 @@ describe('the image the rows hand to sbxSpecFor', () => {
       contexts: [{ name: 'working-directory:current', text: `Current working directory: ${JSON.stringify(workdir)}.`, interpolate: false }],
       tools: [],
       variables: {},
+      systemUpdates: () => [],
     }
     const context = { agent: { session: { header: { id: 'session-1' } } } } as unknown as AssembleContext
     await ctx.waterfall('system-prompt/assemble', built, context, async () => built)

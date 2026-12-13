@@ -16,7 +16,7 @@
  * @module @banzhe/dsh-devcontainer
  */
 
-import type { Context, Volatile } from '@deepseek-ai/cordis'
+import { Context, type Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { PromptPresentation } from '@deepseek-ai/dsh-system-prompt'
@@ -405,7 +405,7 @@ function registerVariants(ctx: Context, config: Config): void {
     return Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string' && id.length > 0) : []
   }
 
-  const root = (ctx as unknown as { root: Context }).root
+  const root = ctx[Context.root]
 
   ctx.inject(['loader', 'agentPresets'], (child: Context) => {
     const loader = serviceOf(child, 'loader') as LoaderLike

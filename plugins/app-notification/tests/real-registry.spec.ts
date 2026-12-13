@@ -74,14 +74,28 @@ class FakeNotification {
   close(): void {}
 }
 
+// The 0.3.0 renderer requests the slots browser subpath; the package root is
+// only an apply stub. Materialize that bundle through the same facade instead
+// of a static import, which would run before the window stub exists.
+SEED['@deepseek-ai/dsh-client-ui-slots/client'] = loadClientBundle('@deepseek-ai/dsh-client-ui-slots')
 const renderer = loadClientBundle('@deepseek-ai/dsh-client-ui-renderer')
 
 /** Every injected service but `slots`, which the real renderer provides. */
 function provideSessions(ctx: Context): void {
   ctx.provide('sessions', { list: createSnapshotStore(sessionListOf([])) } as unknown as ISessions)
-  ctx.provide('uiSession', { sessionStatus: createSnapshotStore(sessionStatusOf([])) } as never)
+  const status = createSnapshotStore(sessionStatusOf([]))
+  ctx.provide('uiSession', { sessionStatus: status } as never)
+  // 0.3.0: the status table is a separate service behind the nested inject key.
+  ctx.provide('uiSession.sessionStatus', status as never)
   ctx.provide('uiWorkspace', { openSession: vi.fn() } as never)
   ctx.provide('workspaces', { list: workspaceSource().source } as never)
+  // The 0.3.0 renderer declares a `modules` inject; these specs only need the
+  // slot registry it installs, never the document stylesheet or mount path.
+  ctx.provide('modules', {
+    subscribeModules: () => () => {},
+    resolveAsset: (reference: string) => reference,
+    activeRecords: () => [],
+  } as never)
 }
 
 /**

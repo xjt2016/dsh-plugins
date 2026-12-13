@@ -45,7 +45,7 @@ class RecordingSeam implements PtcSeam {
 
   run(spec: PtcRunSpec): Promise<PtcRunResult> {
     this.ran.push(spec)
-    return Promise.resolve({ logs: [] })
+    return Promise.resolve({ output: [] })
   }
 }
 

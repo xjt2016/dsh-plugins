@@ -34,7 +34,7 @@ const NS = TITLE_MODEL_NS
 /** Plugin id, stamped onto the injected stylesheet for teardown bookkeeping. */
 const PLUGIN_ID = '@banzhe/dsh-session-title-rules'
 
-export const inject = ['configForms', 'locale', 'slots', 'remote', 'remote.session']
+export const inject = ['configForms', 'locale', 'slots', 'remote', 'remote.models']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'session-title-rules: dictionaries')

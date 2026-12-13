@@ -54,6 +54,8 @@ async function bench(surface: SessionSources & {
   const workspaces = surface.workspaces ?? workspaceSource()
   ctx.provide('sessions', { list: surface.list } as unknown as ISessions)
   ctx.provide('uiSession', { sessionStatus: surface.status } as never)
+  // 0.3.0: the status table is a separate service behind the nested inject key.
+  ctx.provide('uiSession.sessionStatus', surface.status as never)
   ctx.provide('uiWorkspace', { openSession: surface.openSession } as never)
   ctx.provide('workspaces', { list: workspaces.source } as never)
   ctx.provide('locale', new LocaleDouble() as never)

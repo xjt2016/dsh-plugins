@@ -6,7 +6,7 @@
 import type {
   SessionListState, SessionSummary,
 } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deriveAttention, type AttentionModel } from '../src/client/attention/model.ts'
@@ -48,6 +48,7 @@ function statusOf(entries: Record<string, { running?: boolean; unread?: boolean;
   return new Map(Object.entries(entries).map(([id, entry]) => [id, {
     running: entry.running === true,
     completionUnread: entry.unread === true,
+    completionFailed: false,
     ...(entry.blocked === true ? { pendingInteraction: { kind: 'approval' } } : {}),
   }])) as never
 }

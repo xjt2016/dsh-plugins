@@ -257,6 +257,7 @@ function guarded(presetOf: (session: unknown) => string | null, options: { requi
     contexts: [{ name: 'working-directory:current', text: `Current working directory: ${JSON.stringify(workdir)}.`, interpolate: false }],
     tools: [],
     variables: {},
+    systemUpdates: () => [],
   })
 
   return {

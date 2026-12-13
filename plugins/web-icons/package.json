@@ -47,5 +47,8 @@
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.1"
   }
 }
