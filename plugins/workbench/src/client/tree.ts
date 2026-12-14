@@ -682,6 +682,72 @@ export function deriveFlat(
     .map(session => sessionNode(session, statuses, descendants, pinned, archived))
 }
 
+/** Local-calendar day buckets of the time-bucket browsing mode. */
+export type TimeBucketKey = 'today' | 'yesterday' | 'week' | 'earlier'
+
+/** Display order of the time buckets; empty buckets are omitted. */
+const TIME_BUCKET_ORDER: readonly TimeBucketKey[] = ['today', 'yesterday', 'week', 'earlier']
+
+/** One time-bucket section: a locale-owned label key plus its session rows. */
+export interface TimeBucketNode {
+  readonly key: TimeBucketKey
+  readonly sessions: readonly SessionNode[]
+}
+
+/**
+ * Bucket one timestamp using local calendar days: today, yesterday, the rest
+ * of the last seven days, and everything older. A future timestamp lands in
+ * today; the caller supplies `now` so a render pass buckets consistently.
+ * @param updatedAt - Session update time in epoch milliseconds.
+ * @param now - reference time in epoch milliseconds.
+ * @returns the bucket key owning the timestamp.
+ */
+export function timeBucketOf(updatedAt: number, now: number): TimeBucketKey {
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  const week = new Date(today)
+  week.setDate(today.getDate() - 7)
+  if (updatedAt >= today.getTime()) return 'today'
+  if (updatedAt >= yesterday.getTime()) return 'yesterday'
+  if (updatedAt >= week.getTime()) return 'week'
+  return 'earlier'
+}
+
+/**
+ * Derive the time-bucket browsing list. Rows come from the same flat
+ * projection as the single-list view (so pin order and archive visibility
+ * apply identically), then partition by local day; the caller's session
+ * order is preserved inside each bucket.
+ * @param list - sessions list snapshot.
+ * @param sessionIds - complete ordered Session ids.
+ * @param rowState - pin and archive visibility.
+ * @param statuses - unified UI status by Session.
+ * @param now - reference time for day boundaries, defaulting to this call.
+ * @returns non-empty buckets in display order.
+ */
+export function deriveTimeGroups(
+  list: SessionListState,
+  sessionIds: readonly SessionId[],
+  rowState: SessionRowState,
+  statuses: SessionStatuses,
+  now: number = Date.now(),
+): TimeBucketNode[] {
+  const rows = deriveFlat(list, sessionIds, rowState, statuses)
+  const buckets = new Map<TimeBucketKey, SessionNode[]>()
+  for (const row of rows) {
+    const key = timeBucketOf(row.updatedAt, now)
+    const bucket = buckets.get(key)
+    if (bucket === undefined) buckets.set(key, [row])
+    else bucket.push(row)
+  }
+  return TIME_BUCKET_ORDER.flatMap((key) => {
+    const sessions = buckets.get(key)
+    return sessions === undefined ? [] : [{ key, sessions }]
+  })
+}
+
 /**
  * Merge immediate title/Workspace/Session id substring matches with ranked Host content
  * matches. Local rows lead newest-first, content-only rows retain backend

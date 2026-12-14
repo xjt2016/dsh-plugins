@@ -20,7 +20,7 @@ import clsx from 'clsx'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
 import {
   AnimatedRows, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
-  IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
+  IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular, IconEyeOutlineRegular,
   IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
   IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
   IconWorkspaceTreeOutlineRegular, Menu, Tooltip,
@@ -33,10 +33,12 @@ import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
-import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState } from '../tree.ts'
+import type {
+  ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState, TimeBucketNode,
+} from '../tree.ts'
 import {
-  deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
-  pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
+  deriveFlat, deriveGroups, deriveSearchResults, deriveTimeGroups, orderByRecency, owningGroupKey,
+  owningParentFolder, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
 } from '../tree.ts'
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
 import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
@@ -141,13 +143,15 @@ function useNativeDragAcceptance(active: boolean): void {
 }
 
 /** Grouping, ordering, and archived-filter menu; own open state so it resets with the wide chrome. */
-function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrderPick, onArchivedFilterPick, t }: {
+function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, showQuickGroups, onGroupPick, onOrderPick, onArchivedFilterPick, onQuickGroupsToggle, t }: {
   groupBy: SessionGroupBy
   orderBy: SessionOrderBy
   archivedFilter: ArchivedFilter
+  showQuickGroups: boolean
   onGroupPick: (mode: SessionGroupBy) => void
   onOrderPick: (mode: SessionOrderBy) => void
   onArchivedFilterPick: (filter: ArchivedFilter) => void
+  onQuickGroupsToggle: () => void
   t: WorkspaceBrowserProps['t']
 }) {
   const [open, setOpen] = useState(false)
@@ -160,6 +164,7 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrde
         { id: 'workspace', label: t('groupBy.workspace'), icon: <IconFolderCloseRegular /> },
         { id: 'workspace-tree', label: t('groupBy.workspaceTree'), icon: <IconWorkspaceTreeOutlineRegular /> },
         { id: 'flat', label: t('groupBy.flat'), icon: <IconFlatListOutlineRegular /> },
+        { id: 'time', label: t('groupBy.time'), icon: <IconClockOutlineRegular /> },
         { type: 'separator' as const, id: 'order-by-separator' },
         { type: 'label' as const, id: 'order-by', text: t('orderBy.label') },
         { id: 'manual', label: t('orderBy.manual'), icon: <IconChevronsUpDownOutlineRegular /> },
@@ -169,18 +174,22 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrde
         { id: 'hide-archived', label: t('viewOptions.hideArchived'), icon: <IconArchiveOffOutlineRegular /> },
         { id: 'show-archived', label: t('viewOptions.showArchived'), icon: <IconQueueOutlineRegular /> },
         { id: 'only-archived', label: t('viewOptions.onlyArchived'), icon: <IconArchiveCheckOutlineRegular /> },
+        { type: 'separator' as const, id: 'quick-groups-separator' },
+        { id: 'show-quick-groups', label: t('viewOptions.showQuickGroups'), icon: <IconEyeOutlineRegular /> },
       ]}
       selectedIds={[
         groupBy,
         orderBy,
         { default: 'hide-archived', show: 'show-archived', only: 'only-archived' }[archivedFilter],
+        ...(showQuickGroups ? ['show-quick-groups'] : []),
       ]}
       onSelect={(id) => {
-        if (id === 'workspace' || id === 'workspace-tree' || id === 'flat') onGroupPick(id)
+        if (id === 'workspace' || id === 'workspace-tree' || id === 'flat' || id === 'time') onGroupPick(id)
         else if (id === 'manual' || id === 'updated') onOrderPick(id)
         else if (id === 'hide-archived') onArchivedFilterPick('default')
         else if (id === 'show-archived') onArchivedFilterPick('show')
         else if (id === 'only-archived') onArchivedFilterPick('only')
+        else if (id === 'show-quick-groups') onQuickGroupsToggle()
         setOpen(false)
       }}
       align="end"
@@ -786,6 +795,104 @@ function FlatList({
   )
 }
 
+/** Bucket label of one time-group header, localized from the bucket key. */
+function timeBucketLabel(bucket: TimeBucketNode, t: WorkspaceBrowserProps['t']): string {
+  switch (bucket.key) {
+    case 'today': return t('timeGroup.today')
+    case 'yesterday': return t('timeGroup.yesterday')
+    case 'week': return t('timeGroup.week')
+    case 'earlier': return t('timeGroup.earlier')
+  }
+}
+
+/**
+ * The "By time" body: the flat list's rows partitioned into local-day buckets.
+ * Rows are read-only here — reordering belongs to the flat and workspace
+ * views, whose accounts own the saved order — so a bucket keeps the caller's
+ * recency or manual order and needs no drag wiring.
+ */
+function TimeList({
+  list, sessionIds, rowState, onLeaveArchivedOnly, useSessionStatus, useSessionAccess, open, onSessionRenameRequest,
+  usePanelInfo, workspaceReady, animationResetKey,
+  revealSessionId, onSessionRevealed, renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu, home, t,
+}: Pick<
+  SessionTreeProps,
+  | 'useSessionStatus'
+  | 'useSessionAccess'
+  | 'open'
+  | 'onSessionRenameRequest'
+  | 'renderSlot'
+  | 'renderFactorySlot' | 'useContextMenuTarget' | 'useContextMenu'
+  | 'usePanelInfo'
+  | 'workspaceReady'
+  | 'animationResetKey'
+  | 'revealSessionId'
+  | 'onSessionRevealed'
+  | 'rowState'
+  | 'onLeaveArchivedOnly'
+  | 'home'
+  | 't'
+> & {
+  list: SessionListState
+  sessionIds: readonly SessionId[]
+}) {
+  const panelActive = usePanelInfo(info => info.activePanelId !== null)
+  const statuses = useSessionStatus(s => s)
+  const buckets = useMemo(
+    () => deriveTimeGroups(list, sessionIds, rowState, statuses),
+    [list, sessionIds, rowState, statuses],
+  )
+  const now = Date.now()
+  const currentId = panelActive
+    ? undefined
+    : Object.values(list.byId).find(session => (session.retainedBy.mainView ?? 0) > 0)?.id
+  const rowCount = buckets.reduce((total, bucket) => total + bucket.sessions.length, 0)
+  return (
+    <HoverCardGroup className={clsx(css.treeBody, css.wide)}>
+      <AnimatedRows
+        className={clsx(css.list, css.flatList)}
+        role="tree"
+        label={t('section.sessions')}
+        rowKeys={rowCount === 0 ? ['empty'] : buckets.flatMap(bucket => [
+          `bucket:${bucket.key}`,
+          ...bucket.sessions.map(row => `session:${row.id}`),
+        ])}
+        ready={list.phase === 'ready' && workspaceReady}
+        resetKey={animationResetKey}
+      >
+        {rowCount === 0 && (
+          <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
+        )}
+        {buckets.map(bucket => (
+          <div key={bucket.key} role="group" aria-label={timeBucketLabel(bucket, t)}>
+            <div className={css.timeBucketHeader} aria-hidden="true">{timeBucketLabel(bucket, t)}</div>
+            {bucket.sessions.map((node) => (
+              <SessionNodeItem
+                key={node.id}
+                node={node}
+                currentId={currentId}
+                now={now}
+                onOpen={open}
+                onRenameRequest={onSessionRenameRequest}
+                renderSlot={renderSlot}
+                renderFactorySlot={renderFactorySlot}
+                useContextMenu={useContextMenu}
+                useContextMenuTarget={useContextMenuTarget}
+                onReveal={node.id === revealSessionId
+                  ? () => { onSessionRevealed(node.id) }
+                  : undefined}
+                useSessionAccess={useSessionAccess}
+                home={home}
+                t={t}
+              />
+            ))}
+          </div>
+        ))}
+      </AnimatedRows>
+    </HoverCardGroup>
+  )
+}
+
 interface RemoteSearchState {
   query: string
   status: 'idle' | 'loading' | 'ready' | 'error'
@@ -954,6 +1061,7 @@ export function WorkspaceBrowser({
   const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
   const groupBy = useStore(s => s.groupBy)
   const orderBy = useStore(s => s.orderBy)
+  const showQuickGroups = useStore(s => s.showQuickGroups ?? false)
   // Persisted view blobs written before the archived filter existed rehydrate
   // without the field; they read as the default hide-archived view.
   const archivedFilter = useStore(s => s.archivedFilter ?? 'default')
@@ -1226,7 +1334,9 @@ export function WorkspaceBrowser({
       <div className={clsx(css.sectionHeader, wide && searchSpacingMotionEnabled && css.searchSpacingMotion)} data-sidebar-workspace-header="">
         {wide && (
           <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)}>
-            {groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
+            {groupBy === 'workspace' || groupBy === 'workspace-tree'
+              ? t('section.workspaces')
+              : t('section.sessions')}
           </span>
         )}
         {wide && (
@@ -1292,9 +1402,11 @@ export function WorkspaceBrowser({
               groupBy={groupBy}
               orderBy={orderBy}
               archivedFilter={archivedFilter}
+              showQuickGroups={showQuickGroups}
               onGroupPick={actions.setGroupBy}
               onOrderPick={(mode) => { actions.setOrderBy(mode, activeSessionOrders) }}
               onArchivedFilterPick={actions.setArchivedFilter}
+              onQuickGroupsToggle={() => { actions.setShowQuickGroups(!showQuickGroups) }}
               t={t}
             />
           )}
@@ -1389,7 +1501,10 @@ export function WorkspaceBrowser({
               onSessionRenameRequest={requestSessionRename}
               currentId={highlightedSessionId}
               home={home}
-              workspacesTitle={groupBy === 'flat' ? t('attention.section.allSessions') : t('attention.section.allWorkspaces')}
+              workspacesTitle={groupBy === 'workspace' || groupBy === 'workspace-tree'
+                ? t('attention.section.allWorkspaces')
+                : t('attention.section.allSessions')}
+              showQuickGroups={showQuickGroups}
               workspaces={workspaces}
               renderSlot={renderSlot}
               renderFactorySlot={renderFactorySlot}
@@ -1421,7 +1536,31 @@ export function WorkspaceBrowser({
                     t={t}
                   />
                 )
-                : (
+                : groupBy === 'time'
+                  ? (
+                    <TimeList
+                      useSessionAccess={useSessionAccess}
+                      usePanelInfo={usePanelInfo}
+                      list={list}
+                      sessionIds={orderedFlatSessionIds}
+                      rowState={rowState}
+                      onLeaveArchivedOnly={leaveArchivedOnly}
+                      workspaceReady={workspaceReady}
+                      animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}`}
+                      useSessionStatus={useSessionStatus}
+                      open={guardedOpen}
+                      onSessionRenameRequest={requestSessionRename}
+                      renderSlot={renderSlot}
+                      renderFactorySlot={renderFactorySlot}
+                      useContextMenu={useContextMenu}
+                      useContextMenuTarget={useContextMenuTarget}
+                      revealSessionId={revealSessionId}
+                      onSessionRevealed={acknowledgeSessionReveal}
+                      home={home}
+                      t={t}
+                    />
+                  )
+                  : (
                   <SessionTree
                     useSessionAccess={useSessionAccess}
                     useWorkspaceAccess={useWorkspaceAccess}

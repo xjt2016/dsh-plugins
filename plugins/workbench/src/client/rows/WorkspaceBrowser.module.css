@@ -399,6 +399,26 @@
   margin-top: 2px;
 }
 
+/* Quiet caption for a local-day bucket in the by-time list. The leading inset
+   matches the session row's title edge so the label reads as a section of the
+   same list rather than a separate toolbar. */
+.timeBucketHeader {
+  padding: 8px 16px 2px;
+  line-height: 16px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-caption);
+  user-select: none;
+}
+
+.timeBucketHeader + * {
+  margin-top: 0;
+}
+
+/* Session rows inside a bucket keep the flat list's 2px rhythm. */
+.timeBucketHeader ~ * + * {
+  margin-top: 2px;
+}
+
 .searchStatus {
   padding: 10px 12px;
   font-size: 12px;

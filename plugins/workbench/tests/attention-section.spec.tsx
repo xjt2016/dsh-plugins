@@ -150,6 +150,8 @@ interface Options {
   readonly currentId?: string
   /** The Workspaces the host projects, in group order. */
   readonly workspaces?: readonly WorkspaceView[]
+  /** Turn the three state quick folds off; the browsing list fold stays. */
+  readonly showQuickGroups?: boolean
   readonly children?: ReactNode
 }
 
@@ -237,6 +239,7 @@ function mount(model: AttentionModel, options: Options = {}): Harness {
     onSessionRenameRequest: rename,
     ...(options.currentId === undefined ? {} : { currentId: options.currentId as SessionId }),
     workspacesTitle: TREE_TITLE,
+    ...(options.showQuickGroups === undefined ? {} : { showQuickGroups: options.showQuickGroups }),
     workspaces: options.workspaces ?? [],
     renderSlot,
     renderFactorySlot,
@@ -349,6 +352,14 @@ describe('In work region', () => {
     expect(view.headerTexts()).toEqual(['Unread 1', 'Pinned 1', 'Running 1', TREE_TITLE])
     expect(view.rows()).toEqual(['done', 'pin', 'run'])
     expect(view.rowsIn('pinned')).toEqual(['pin'])
+  })
+
+  it('leaves only the browsing list fold when the owner hides the quick groups', () => {
+    const view = mount(THREE, { showQuickGroups: false })
+    expect(view.folds()).toEqual(['workspaces'])
+    expect(view.headerTexts()).toEqual([TREE_TITLE])
+    expect(view.rows()).toEqual([])
+    expect(view.bodyShown()).toBe(true)
   })
 
   it('draws the pin fold only while it holds something, beside the empty state folds', () => {

@@ -59,6 +59,8 @@ export interface AttentionSectionProps {
    * not the region, so it never repeats the toolbar's own section label above.
    */
   readonly workspacesTitle: string
+  /** Show the three state quick groups above the browsing list; the list fold always stays. */
+  readonly showQuickGroups?: boolean
   readonly renderSlot: WorkspaceBrowserProps['renderSlot']
   readonly renderFactorySlot: WorkspaceBrowserProps['renderFactorySlot']
   readonly useContextMenuTarget: WorkspaceBrowserProps['useContextMenuTarget']
@@ -222,7 +224,7 @@ function GroupRows({ rows, fold, title, workspaceLabels, seats }: {
  * @returns the region's folds.
  */
 export function AttentionSection({
-  useAttention, useSessionAccess, open, onSessionRenameRequest, currentId, home, workspacesTitle, workspaces,
+  useAttention, useSessionAccess, open, onSessionRenameRequest, currentId, home, workspacesTitle, showQuickGroups = true, workspaces,
   renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu, t, children,
 }: AttentionSectionProps): ReactNode {
   const model = useAttention(current => current)
@@ -247,7 +249,7 @@ export function AttentionSection({
   }
   return (
     <div className={css.section} data-browser-folds="">
-      {QUICK_GROUPS.map(({ fold, labelKey }) => {
+      {showQuickGroups && QUICK_GROUPS.map(({ fold, labelKey }) => {
         const rows = model[fold]
         if (rows.length === 0 && !ALWAYS_SHOWN_QUICK_GROUPS.has(fold)) return null
         const label = t(labelKey)

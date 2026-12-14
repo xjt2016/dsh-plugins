@@ -11,8 +11,9 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { SessionProjectionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
   type ArchivedFilter,
-  deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
-  pinCurrentBlank, reconcileManualOrder, sessionMemberIds, visibleSessionIds, workspaceLabel, UNGROUPED_KEY,
+  deriveFlat, deriveGroups, deriveSearchResults, deriveTimeGroups, orderByRecency, owningGroupKey,
+  owningParentFolder, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, timeBucketOf,
+  visibleSessionIds, workspaceLabel, UNGROUPED_KEY,
 } from '../src/client/tree.ts'
 import { createWorkspaceViewStore } from '../src/client/stores.ts'
 
@@ -924,6 +925,7 @@ describe('createWorkspaceViewStore', () => {
 
   it('stores view preferences and selects Manual when saving a drag order', () => {
     const store = createWorkspaceViewStore().create()
+    expect(store.getSnapshot().showQuickGroups ?? false).toBe(false)
     expect(store.getSnapshot().groupBy).toBe('workspace')
     expect(store.getSnapshot().orderBy).toBe('updated')
     store.actions.setGroupBy('flat')
@@ -936,6 +938,22 @@ describe('createWorkspaceViewStore', () => {
       groupExpansion: { alpha: true },
       sessionOrderByAccount: { alpha: ['one', 'two'] },
     })
+  })
+
+  it('remembers the quick-fold switch without touching grouping or ordering', () => {
+    const store = createWorkspaceViewStore().create()
+    store.actions.setShowQuickGroups(true)
+    expect(store.getSnapshot()).toMatchObject({
+      showQuickGroups: true, groupBy: 'workspace', orderBy: 'updated',
+    })
+    store.actions.setShowQuickGroups(false)
+    expect(store.getSnapshot().showQuickGroups).toBe(false)
+  })
+
+  it('persists the by-time grouping mode', () => {
+    const store = createWorkspaceViewStore().create()
+    store.actions.setGroupBy('time')
+    expect(store.getSnapshot().groupBy).toBe('time')
   })
 
   it('retains positions when reselecting Manual and snapshots the supplied order on mode switches', () => {
@@ -1051,4 +1069,41 @@ it('leaves unnamed history titles empty for locale-owned row labels', () => {
   item.displayTitle = 'Default workspace'
   const sessions = list(item)
   expect(deriveFlat(sessions, [item.id], noRows, noAttention)[0]?.title).toBe('')
+})
+
+describe('time buckets', () => {
+  const now = new Date(2026, 11, 13, 15, 0, 0).getTime()
+  const today = new Date(2026, 11, 13, 0, 0, 0).getTime()
+  const yesterday = new Date(2026, 11, 12, 0, 0, 0).getTime()
+  const week = new Date(2026, 11, 6, 0, 0, 0).getTime()
+
+  it('buckets timestamps by local calendar day', () => {
+    expect(timeBucketOf(today, now)).toBe('today')
+    expect(timeBucketOf(today - 1, now)).toBe('yesterday')
+    expect(timeBucketOf(yesterday, now)).toBe('yesterday')
+    expect(timeBucketOf(yesterday - 1, now)).toBe('week')
+    expect(timeBucketOf(week, now)).toBe('week')
+    expect(timeBucketOf(week - 1, now)).toBe('earlier')
+    expect(timeBucketOf(now + 60_000, now)).toBe('today')
+  })
+
+  it('partitions rows into non-empty buckets in display order', () => {
+    const sessions = list(
+      summary('old', week - 1),
+      summary('week', week + 1000),
+      summary('yesterday', yesterday + 1000),
+      summary('today', today + 1000),
+    )
+    const ids = [sid('today'), sid('yesterday'), sid('week'), sid('old')]
+    const buckets = deriveTimeGroups(sessions, ids, rowState(), noAttention, now)
+    expect(buckets.map(bucket => bucket.key))
+      .toEqual(['today', 'yesterday', 'week', 'earlier'])
+    expect(buckets.map(bucket => bucket.sessions.map(row => row.id)))
+      .toEqual([[sid('today')], [sid('yesterday')], [sid('week')], [sid('old')]])
+
+    const recentOnly = deriveTimeGroups(
+      sessions, [sid('today'), sid('yesterday')], rowState(), noAttention, now,
+    )
+    expect(recentOnly.map(bucket => bucket.key)).toEqual(['today', 'yesterday'])
+  })
 })
