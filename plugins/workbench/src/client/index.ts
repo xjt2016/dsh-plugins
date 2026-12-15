@@ -359,6 +359,20 @@ export function apply(ctx: Context): void {
       ? [{ id: 'delete', label: ctx.locale.bind(NS)('delete.workspace'), icon: { key: 'workspace.delete' }, danger: true, separatorBefore: true,
         run: () => { requestWorkspaceAction(workspaceId, displayTitle, 'delete') } }] : [],
   }), 'workspace: delete menu action')
+  ctx.effect(() => ctx.contextMenus.register({
+    id: 'workspace.pin', target: 'workspace', order: 50,
+    // The pin set is view state rather than a Host fact, so the row re-resolves
+    // its label and icon from the store instead of a remote-access source.
+    observe: () => [viewInstance],
+    resolve: ({ workspaceId }) => {
+      const pinned = (viewInstance.getSnapshot().pinnedWorkspaceIds ?? []).includes(workspaceId)
+      return [{
+        id: 'pin', label: ctx.locale.bind(NS)(pinned ? 'menu.unpinWorkspace' : 'menu.pinWorkspace'),
+        icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' },
+        run: () => { viewInstance.actions.toggleWorkspacePin(workspaceId) },
+      }]
+    },
+  }), 'workspace: pin menu action')
   const browserInjected = (): WorkspaceBrowserInjected => ({
     settleWorkspaceAction: () => { workspaceActionRequest.set(null) },
     // Explicit group actions keep their target; unscoped New Session inherits
@@ -369,6 +383,7 @@ export function apply(ctx: Context): void {
     searchResultLimit: sessions.searchResultLimit,
     requestSessionRename,
     notifyArchivedNotOpenable: () => { notify({ kind: 'archivedNotOpenable' }) },
+    notifyWorkspaceOrderManual: () => { notify({ kind: 'workspaceOrderManual' }) },
     renameWorkspace: async (workspaceId, title) => { await workspaces.rename(workspaceId, title) },
     deleteWorkspace: async (workspaceId) => { await workspaces.delete(workspaceId) },
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {

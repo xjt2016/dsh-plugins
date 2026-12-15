@@ -66,6 +66,9 @@ export interface SessionNode {
 /** Session order selected by the Workspace browser. */
 export type SessionOrderBy = 'manual' | 'updated'
 
+/** Workspace order selected by the Workspace browser, independent of {@link SessionOrderBy}. */
+export type WorkspaceOrderBy = 'manual' | 'updated'
+
 /** One workspace group section: header row facts + visible top-level session rows. */
 export interface GroupNode {
   /** Group key: the workspace id or {@link UNGROUPED_KEY}. */
@@ -76,6 +79,8 @@ export interface GroupNode {
   /** Workspace creation time (epoch ms); absent only for the ungrouped bucket. */
   createdAt: number | undefined
   label: string
+  /** The user pinned this Workspace (browser-local), so it leads its sibling level. */
+  pinned: boolean
   /** Total visible sessions in the group. */
   sessionCount: number
   expanded: boolean
@@ -125,6 +130,8 @@ export interface TreeView {
   expandedGroups: readonly string[]
   /** Browser-local order for Sessions without a backing Workspace account. */
   ungroupedOrder?: readonly string[]
+  /** Browser-local pinned Workspace ids; such a group leads its sibling level. */
+  pinnedWorkspaces?: readonly string[]
 }
 
 interface Group {
@@ -401,6 +408,103 @@ function orderedUngrouped(
 }
 
 /**
+ * Recency key of one Workspace: the later of its own registry mutation and the
+ * newest Session update it accounts for. `workspace.updatedAt` alone would only
+ * advance on registry mutations, leaving a Workspace where work is happening put.
+ * @param workspace - Workspace whose key is required.
+ * @param summaries - current Session metadata; members awaiting a summary contribute nothing.
+ * @returns the recency key in epoch milliseconds, 0 when the registry instant is unparseable.
+ */
+function workspaceRecencyKey(workspace: WorkspaceView, summaries: SessionListState['byId']): number {
+  const parsed = Date.parse(workspace.updatedAt)
+  let key = Number.isNaN(parsed) ? 0 : parsed
+  for (const id of workspace.sessionIds) {
+    const summary = summaries[id]
+    if (summary !== undefined && summary.updatedAt > key) key = summary.updatedAt
+  }
+  return key
+}
+
+/**
+ * Order Workspace groups for the browser. Inside every sibling level pinned
+ * Workspaces lead — most recently pinned first — and the rest follow the axis:
+ * registry order for manual, newest recency key first for updated. A parent's
+ * key aggregates its subtree, so activity in a nested Workspace lifts the
+ * directory that contains it; the flat grouping passes no nesting and gets one
+ * sibling level, where no aggregation can occur.
+ * @param workspaces - Workspaces in Host registry order.
+ * @param parents - Workspace id to its nesting parent; empty when nothing nests.
+ * @param orderBy - selected Workspace order axis.
+ * @param pinnedWorkspaceIds - browser-local pin set, most recently pinned first.
+ * @param summaries - current Session metadata, read for the recency key.
+ * @returns the Workspaces in render order, each parent immediately before its children.
+ */
+export function orderWorkspaces(
+  workspaces: readonly WorkspaceView[],
+  parents: ReadonlyMap<string, WorkspaceId | undefined>,
+  orderBy: WorkspaceOrderBy,
+  pinnedWorkspaceIds: readonly string[],
+  summaries: SessionListState['byId'],
+): readonly WorkspaceView[] {
+  const known = new Set<string>(workspaces.map(workspace => workspace.workspaceId))
+  const pinRank = new Map<string, number>()
+  for (const [index, id] of pinnedWorkspaceIds.entries()) {
+    if (!pinRank.has(id)) pinRank.set(id, index)
+  }
+  const roots: WorkspaceView[] = []
+  const children = new Map<string, WorkspaceView[]>()
+  for (const workspace of workspaces) {
+    const key = workspace.workspaceId
+    const parent = parents.get(key)
+    // A parent outside this projection roots the child here rather than dropping
+    // it: the archived-only view renders no empty ancestors at all.
+    if (parent === undefined || parent === key || !known.has(parent)) {
+      roots.push(workspace)
+      continue
+    }
+    const bucket = children.get(parent)
+    if (bucket === undefined) children.set(parent, [workspace])
+    else bucket.push(workspace)
+  }
+  const recency = new Map<string, number>()
+  const measure = (workspace: WorkspaceView): number => {
+    const key = workspace.workspaceId
+    const memo = recency.get(key)
+    if (memo !== undefined) return memo
+    let value = workspaceRecencyKey(workspace, summaries)
+    for (const child of children.get(key) ?? []) value = Math.max(value, measure(child))
+    recency.set(key, value)
+    return value
+  }
+  for (const workspace of workspaces) measure(workspace)
+  const compare = (a: WorkspaceView, b: WorkspaceView): number => {
+    const aPin = pinRank.get(a.workspaceId)
+    const bPin = pinRank.get(b.workspaceId)
+    if (aPin !== undefined || bPin !== undefined) {
+      if (aPin === undefined) return 1
+      if (bPin === undefined) return -1
+      return aPin - bPin
+    }
+    if (orderBy === 'updated') {
+      const delta = (recency.get(b.workspaceId) ?? 0) - (recency.get(a.workspaceId) ?? 0)
+      if (delta !== 0) return delta
+    }
+    // Equal keys keep registry order: the sort is stable and manual order is it.
+    return 0
+  }
+  const ordered: WorkspaceView[] = []
+  const emit = (siblings: readonly WorkspaceView[]): void => {
+    for (const workspace of [...siblings].sort(compare)) {
+      ordered.push(workspace)
+      const nested = children.get(workspace.workspaceId)
+      if (nested !== undefined) emit(nested)
+    }
+  }
+  emit(roots)
+  return ordered
+}
+
+/**
  * Group Sessions by Workspace: one group per caller-ordered entity, with
  * members resolved from caller-ordered sessionIds. Sessions outside every
  * Workspace trail in the browser-local Ungrouped order, which falls back to
@@ -580,7 +684,7 @@ export function sessionNode(
  * sessions keep their slots and appear per the archived filter. Content
  * search lives outside this derivation (see {@link deriveSearchResults}).
  * @param list - sessions list snapshot (`mainView` retention feeds containsCurrent).
- * @param workspaces - real Workspaces in Host group order with caller-projected Session order.
+ * @param workspaces - real Workspaces in caller-rendered order (see {@link orderWorkspaces}) with caller-projected Session order.
  * @param rowState - registry-global pin and archive sets plus the archived filter.
  * @param statuses - unified UI status by Session.
  * @param view - local expansion arrays.
@@ -595,6 +699,7 @@ export function deriveGroups(
 ): GroupNode[] {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
+  const pinnedWorkspaces = new Set(view.pinnedWorkspaces ?? [])
   const expandedGroups = new Set(view.expandedGroups)
   const current = mainSessionId(list)
   const descendants = runningDescendantCounts(list, statuses)
@@ -610,6 +715,7 @@ export function deriveGroups(
       cwd: g.cwd,
       createdAt: g.createdAt,
       label: g.label,
+      pinned: pinnedWorkspaces.has(g.key),
       sessionCount: g.sessions.length,
       expanded,
       containsCurrent: g.key === currentGroup,

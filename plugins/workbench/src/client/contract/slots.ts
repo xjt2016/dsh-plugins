@@ -293,6 +293,12 @@ export type WorkspaceBrowserInjected = {
   requestSessionRename: (sessionId: SessionId, currentTitle: string) => void
   /** Tell the user an archived row cannot be opened (a click on it). */
   notifyArchivedNotOpenable: () => void
+  /**
+   * Tell the user a Workspace drag switched the axis to manual. Recency ordering
+   * would otherwise render the drop invisibly, leaving the write unexplained
+   * until the next axis switch.
+   */
+  notifyWorkspaceOrderManual: () => void
   /** Rename a Host Workspace (rejects on name conflict; resolves on durability). */
   renameWorkspace: (workspaceId: WorkspaceId, title: string) => Promise<void>
   /** Delete only a Host Workspace registration; directory and Session logs remain. */
@@ -332,6 +338,8 @@ export type RowToast =
   | { kind: 'pinFailed' }
   | { kind: 'unpinFailed' }
   | { kind: 'archivedNotOpenable' }
+  /** A Workspace drag saved its order, which forced the axis back to manual. */
+  | { kind: 'workspaceOrderManual' }
   | { kind: 'defaultWorkspaceFailed' }
   | { kind: 'forkRequiresOpen'; sessionId: SessionId }
   | { kind: 'shortcutForkFailed'; reason: 'unavailable' | 'failed' }

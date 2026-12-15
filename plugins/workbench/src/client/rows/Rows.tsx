@@ -336,6 +336,10 @@ function ProjectRow({
       <span className={css.projectText}>
         <span className={css.title}>{label}</span>
       </span>
+      {/* The pin's only entry point is the row menu, so the state it produces
+          needs a resting marker: without one, a leading row cannot be told from
+          a row the axis happened to sort first. */}
+      {row.pinned && <PinnedIndicator t={t} />}
       <span className={css.rowActions}>
         {workspaceMenuTarget !== undefined && (
           renderFactorySlot('contextMenu.button', {

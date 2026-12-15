@@ -12,7 +12,7 @@ import type { SessionProjectionSnapshot } from '@deepseek-ai/dsh-api-session-con
 import {
   type ArchivedFilter,
   deriveFlat, deriveGroups, deriveSearchResults, deriveTimeGroups, orderByRecency, owningGroupKey,
-  owningParentFolder, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, timeBucketOf,
+  owningParentFolder, orderWorkspaces, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, timeBucketOf,
   visibleSessionIds, workspaceLabel, UNGROUPED_KEY,
 } from '../src/client/tree.ts'
 import { createWorkspaceViewStore } from '../src/client/stores.ts'
@@ -917,6 +917,114 @@ describe('deriveSearchResults', () => {
   })
 })
 
+describe('Workspace ordering', () => {
+  const at = (id: string, sessionIds: string[], updatedAt: string, path = `/projects/${id}`): WorkspaceView => ({
+    ...workspace(id, sessionIds), path, updatedAt,
+  })
+  const orderOf = (rows: readonly WorkspaceView[]) => rows.map(row => row.workspaceId)
+  const nesting = (entries: readonly [string, string | undefined][]) => new Map<string, WorkspaceId | undefined>(
+    entries.map(([id, parent]) => [id, parent === undefined ? undefined : wid(parent)]),
+  )
+  const noNesting = new Map<string, WorkspaceId | undefined>()
+
+  it('leaves registry order alone under the manual axis without pins', () => {
+    const workspaces = [at('second', [], '2026-01-01T00:00:00.000Z'), at('first', [], '2026-02-01T00:00:00.000Z')]
+    expect(orderOf(orderWorkspaces(workspaces, noNesting, 'manual', [], {}))).toEqual([wid('second'), wid('first')])
+  })
+
+  it('orders a level by the newest Session it holds', () => {
+    const workspaces = [
+      at('quiet', [], '2026-01-01T00:00:00.000Z'),
+      at('busy', ['busy-session'], '2026-01-01T00:00:00.000Z'),
+    ]
+    const sessions = list(summary('busy-session', Date.parse('2026-03-01T00:00:00.000Z')))
+    expect(orderOf(orderWorkspaces(workspaces, noNesting, 'updated', [], sessions.byId)))
+      .toEqual([wid('busy'), wid('quiet')])
+  })
+
+  it('falls back to the registry mutation when no Session outdates it', () => {
+    const workspaces = [
+      at('stale', ['stale-session'], '2026-01-01T00:00:00.000Z'),
+      at('renamed', [], '2026-02-01T00:00:00.000Z'),
+    ]
+    const sessions = list(summary('stale-session', Date.parse('2026-01-05T00:00:00.000Z')))
+    expect(orderOf(orderWorkspaces(workspaces, noNesting, 'updated', [], sessions.byId)))
+      .toEqual([wid('renamed'), wid('stale')])
+  })
+
+  it('keeps registry order for equal recency keys', () => {
+    const workspaces = [at('a', [], '2026-01-01T00:00:00.000Z'), at('b', [], '2026-01-01T00:00:00.000Z')]
+    expect(orderOf(orderWorkspaces(workspaces, noNesting, 'updated', [], {}))).toEqual([wid('a'), wid('b')])
+  })
+
+  it('ranks an unparseable registry instant last instead of poisoning the sort', () => {
+    const workspaces = [at('broken', [], 'not-a-date'), at('dated', [], '2026-01-01T00:00:00.000Z')]
+    expect(orderOf(orderWorkspaces(workspaces, noNesting, 'updated', [], {}))).toEqual([wid('dated'), wid('broken')])
+  })
+
+  it('lifts a parent by activity inside a nested child', () => {
+    const parents = nesting([['root', undefined], ['root/api', 'root'], ['other', undefined]])
+    const workspaces = [
+      at('root', [], '2026-01-01T00:00:00.000Z'),
+      at('root/api', ['deep'], '2026-01-01T00:00:00.000Z'),
+      at('other', [], '2026-01-15T00:00:00.000Z'),
+    ]
+    const sessions = list(summary('deep', Date.parse('2026-03-01T00:00:00.000Z')))
+    expect(orderOf(orderWorkspaces(workspaces, parents, 'updated', [], sessions.byId)))
+      .toEqual([wid('root'), wid('root/api'), wid('other')])
+  })
+
+  it('leads each level with pinned Workspaces, most recently pinned first', () => {
+    const workspaces = [
+      at('a', [], '2026-01-01T00:00:00.000Z'),
+      at('b', [], '2026-01-02T00:00:00.000Z'),
+      at('c', [], '2026-01-03T00:00:00.000Z'),
+    ]
+    expect(orderOf(orderWorkspaces(workspaces, noNesting, 'updated', ['c', 'a'], {})))
+      .toEqual([wid('c'), wid('a'), wid('b')])
+  })
+
+  it('leads under the manual axis too, so a pin outranks the registry', () => {
+    const workspaces = [at('a', [], '2026-01-01T00:00:00.000Z'), at('b', [], '2026-01-01T00:00:00.000Z')]
+    expect(orderOf(orderWorkspaces(workspaces, noNesting, 'manual', ['b'], {})))
+      .toEqual([wid('b'), wid('a')])
+  })
+
+  it('keeps a pinned child inside its parent instead of lifting it to the root', () => {
+    const parents = nesting([['root', undefined], ['root/api', 'root'], ['other', undefined]])
+    const workspaces = [
+      at('root', [], '2026-01-01T00:00:00.000Z'),
+      at('root/api', [], '2026-01-01T00:00:00.000Z'),
+      at('other', [], '2026-01-05T00:00:00.000Z'),
+    ]
+    expect(orderOf(orderWorkspaces(workspaces, parents, 'updated', ['root/api'], {})))
+      .toEqual([wid('other'), wid('root'), wid('root/api')])
+  })
+
+  it('roots a child whose parent is outside this projection', () => {
+    const workspaces = [at('root/api', [], '2026-01-01T00:00:00.000Z')]
+    expect(orderOf(orderWorkspaces(workspaces, nesting([['root/api', 'root']]), 'manual', [], {})))
+      .toEqual([wid('root/api')])
+  })
+
+  it('ignores pin ids with no Workspace in the projection', () => {
+    const workspaces = [at('a', [], '2026-01-01T00:00:00.000Z'), at('b', [], '2026-01-02T00:00:00.000Z')]
+    expect(orderOf(orderWorkspaces(workspaces, noNesting, 'updated', ['gone', 'b'], {})))
+      .toEqual([wid('b'), wid('a')])
+  })
+})
+
+describe('Group pin marker', () => {
+  it('marks a pinned Workspace and never the ungrouped bucket', () => {
+    const sessions = list(summary('owned', 10), summary('loose', 5))
+    const groups = deriveGroups(sessions, [workspace('alpha', ['owned'])], noRows, noAttention, {
+      expandedGroups: ['alpha'],
+      pinnedWorkspaces: ['alpha'],
+    })
+    expect(groups.map(group => [group.key, group.pinned])).toEqual([['alpha', true], [UNGROUPED_KEY, false]])
+  })
+})
+
 describe('createWorkspaceViewStore', () => {
   // The persist key is the storage identity, so every store created below shares
   // one entry and would rehydrate whatever an earlier test wrote; each test
@@ -938,6 +1046,28 @@ describe('createWorkspaceViewStore', () => {
       groupExpansion: { alpha: true },
       sessionOrderByAccount: { alpha: ['one', 'two'] },
     })
+  })
+
+  it('defaults the Workspace axis to manual and fronts the most recent pin', () => {
+    const store = createWorkspaceViewStore().create()
+    expect(store.getSnapshot().workspaceOrderBy).toBe('manual')
+    expect(store.getSnapshot().pinnedWorkspaceIds).toEqual([])
+    store.actions.setWorkspaceOrderBy('updated')
+    store.actions.toggleWorkspacePin('alpha')
+    store.actions.toggleWorkspacePin('beta')
+    expect(store.getSnapshot().workspaceOrderBy).toBe('updated')
+    // Most recently pinned first, so a pin block reads as its own recency stack.
+    expect(store.getSnapshot().pinnedWorkspaceIds).toEqual(['beta', 'alpha'])
+    store.actions.toggleWorkspacePin('alpha')
+    expect(store.getSnapshot().pinnedWorkspaceIds).toEqual(['beta'])
+  })
+
+  it('drops pins for Workspaces that left the registry', () => {
+    const store = createWorkspaceViewStore().create()
+    store.actions.toggleWorkspacePin('kept')
+    store.actions.toggleWorkspacePin('gone')
+    store.actions.retainAccountKeys(['kept', UNGROUPED_KEY])
+    expect(store.getSnapshot().pinnedWorkspaceIds).toEqual(['kept'])
   })
 
   it('remembers the quick-fold switch without touching grouping or ordering', () => {

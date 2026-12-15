@@ -34,11 +34,11 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type {
-  ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState, TimeBucketNode,
+  ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState, TimeBucketNode, WorkspaceOrderBy,
 } from '../tree.ts'
 import {
   deriveFlat, deriveGroups, deriveSearchResults, deriveTimeGroups, orderByRecency, owningGroupKey,
-  owningParentFolder, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
+  owningParentFolder, orderWorkspaces, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
 } from '../tree.ts'
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
 import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
@@ -59,6 +59,8 @@ const SEARCH_QUERY_MAX_CODE_UNITS = 500
 const SESSION_WATERMARK_BASE = 5
 /** Highest watermark that attention-bearing Sessions raise automatically; Show more and search reveals may exceed it. */
 const SESSION_WATERMARK_AUTO_MAX = 50
+/** Stable empty result for the pin selector, so a snapshot with no pins keeps one reference. */
+const NO_PINNED_WORKSPACES: readonly string[] = []
 
 /** Show the blank row plus the first `watermark` non-blank rows, in list order. */
 function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
@@ -143,18 +145,27 @@ function useNativeDragAcceptance(active: boolean): void {
 }
 
 /** Grouping, ordering, and archived-filter menu; own open state so it resets with the wide chrome. */
-function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, showQuickGroups, onGroupPick, onOrderPick, onArchivedFilterPick, onQuickGroupsToggle, t }: {
+function ViewOptionsMenu({
+  groupBy, orderBy, workspaceOrderBy, archivedFilter, showQuickGroups,
+  onGroupPick, onOrderPick, onWorkspaceOrderPick, onArchivedFilterPick, onQuickGroupsToggle, t,
+}: {
   groupBy: SessionGroupBy
   orderBy: SessionOrderBy
+  workspaceOrderBy: WorkspaceOrderBy
   archivedFilter: ArchivedFilter
   showQuickGroups: boolean
   onGroupPick: (mode: SessionGroupBy) => void
   onOrderPick: (mode: SessionOrderBy) => void
+  onWorkspaceOrderPick: (mode: WorkspaceOrderBy) => void
   onArchivedFilterPick: (filter: ArchivedFilter) => void
   onQuickGroupsToggle: () => void
   t: WorkspaceBrowserProps['t']
 }) {
   const [open, setOpen] = useState(false)
+  // Two independent axes, and only the grouped views have a level to order:
+  // the flat list and the day buckets render no Workspace rows at all, so the
+  // Workspace section would be a switch with nothing behind it.
+  const workspacesGrouped = groupBy === 'workspace' || groupBy === 'workspace-tree'
   return (
     <Menu
       open={open}
@@ -165,6 +176,14 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, showQuickGroups, on
         { id: 'workspace-tree', label: t('groupBy.workspaceTree'), icon: <IconWorkspaceTreeOutlineRegular /> },
         { id: 'flat', label: t('groupBy.flat'), icon: <IconFlatListOutlineRegular /> },
         { id: 'time', label: t('groupBy.time'), icon: <IconClockOutlineRegular /> },
+        ...workspacesGrouped
+          ? [
+              { type: 'separator' as const, id: 'workspace-order-separator' },
+              { type: 'label' as const, id: 'workspace-order', text: t('workspaceOrderBy.label') },
+              { id: 'workspace-manual', label: t('orderBy.manual'), icon: <IconChevronsUpDownOutlineRegular /> },
+              { id: 'workspace-updated', label: t('orderBy.updated'), icon: <IconClockOutlineRegular /> },
+            ]
+          : [],
         { type: 'separator' as const, id: 'order-by-separator' },
         { type: 'label' as const, id: 'order-by', text: t('orderBy.label') },
         { id: 'manual', label: t('orderBy.manual'), icon: <IconChevronsUpDownOutlineRegular /> },
@@ -179,12 +198,15 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, showQuickGroups, on
       ]}
       selectedIds={[
         groupBy,
+        ...workspacesGrouped ? [`workspace-${workspaceOrderBy}`] : [],
         orderBy,
         { default: 'hide-archived', show: 'show-archived', only: 'only-archived' }[archivedFilter],
         ...(showQuickGroups ? ['show-quick-groups'] : []),
       ]}
       onSelect={(id) => {
         if (id === 'workspace' || id === 'workspace-tree' || id === 'flat' || id === 'time') onGroupPick(id)
+        else if (id === 'workspace-manual') onWorkspaceOrderPick('manual')
+        else if (id === 'workspace-updated') onWorkspaceOrderPick('updated')
         else if (id === 'manual' || id === 'updated') onOrderPick(id)
         else if (id === 'hide-archived') onArchivedFilterPick('default')
         else if (id === 'show-archived') onArchivedFilterPick('show')
@@ -287,10 +309,18 @@ type SessionTreeProps = Pick<
   animationResetKey: string
   /** Nest Workspaces under their nearest registered ancestors. */
   nestWorkspaces: boolean
+  /** Workspace order axis, applied inside every sibling level. */
+  workspaceOrderBy: WorkspaceOrderBy
+  /** Browser-local pinned Workspace ids, most recently pinned first. */
+  pinnedWorkspaceIds: readonly string[]
   /** Explicit persisted group expansion, including descendants in tree mode. */
   groupExpansion: Readonly<Record<string, boolean>>
   /** Persist one Workspace group's expansion. */
   setGroupExpanded: (key: string, expanded: boolean) => void
+  /** Persist the Workspace order axis (a workspace drop selects Manual). */
+  setWorkspaceOrderBy: (mode: WorkspaceOrderBy) => void
+  /** Announce that a workspace drop switched the axis to Manual. */
+  notifyWorkspaceOrderManual: () => void
   /** Save a drag order and select Manual. */
   setSessionOrder: (accountKey: string, order: readonly string[]) => void
   /** Registry-global pin and archive sets plus the archived-visibility choice. */
@@ -329,7 +359,8 @@ function SessionTree({
   onSessionRenameRequest,
   renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu,
   insertWorkspaceBefore,
-  nestWorkspaces, groupExpansion, setGroupExpanded,
+  nestWorkspaces, workspaceOrderBy, pinnedWorkspaceIds, groupExpansion, setGroupExpanded,
+  setWorkspaceOrderBy, notifyWorkspaceOrderManual,
   setSessionOrder, home, t,
   revealSessionId, onSessionRevealed, shortcuts,
 }: SessionTreeProps) {
@@ -368,6 +399,13 @@ function SessionTree({
       return [workspace.workspaceId, path === undefined ? undefined : keysByPath.get(path)]
     }))
   }, [nestWorkspaces, workspaces])
+  // Workspace order is its own axis and acts inside every sibling level: a pin
+  // leads its level, then the axis decides. Deriving it from `parents` keeps the
+  // nesting map the single owner of tree shape, so the two cannot disagree.
+  const sortedWorkspaces = useMemo(
+    () => orderWorkspaces(workspaces, parents, workspaceOrderBy, pinnedWorkspaceIds, list.byId),
+    [workspaces, parents, workspaceOrderBy, pinnedWorkspaceIds, list.byId],
+  )
   const currentAncestors = useMemo(() => {
     const keys = new Set<string>()
     for (let key = currentGroup === undefined ? undefined : parents.get(currentGroup); key !== undefined; key = parents.get(key)) {
@@ -381,11 +419,12 @@ function SessionTree({
       .filter(key => groupExpansion[key] ?? ancestorKeys.has(key))
   }, [groupExpansion, parents, workspaces])
   const groups = useMemo(
-    () => deriveGroups(list, workspaces, rowState, statuses, {
+    () => deriveGroups(list, sortedWorkspaces, rowState, statuses, {
       expandedGroups,
       ungroupedOrder: ungroupedSessionIds,
+      pinnedWorkspaces: pinnedWorkspaceIds,
     }),
-    [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds],
+    [list, sortedWorkspaces, rowState, statuses, expandedGroups, ungroupedSessionIds, pinnedWorkspaceIds],
   )
   useEffect(() => {
     for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
@@ -446,7 +485,10 @@ function SessionTree({
     workspaceDropCommitted.current = true
     setWorkspaceDrag(null)
     const owner = parents.get(activeDrag.workspaceId)
-    const siblings = workspaces.filter(workspace => parents.get(workspace.workspaceId) === owner)
+    // Anchors come from the rendered order rather than the registry: under an
+    // axis the user sees a different sequence than the Host stores, and a drop
+    // has to mean what it looked like.
+    const siblings = sortedWorkspaces.filter(workspace => parents.get(workspace.workspaceId) === owner)
     const rowIndex = siblings.findIndex(workspace => workspace.workspaceId === over.id)
     if (rowIndex === -1) return
     const anchor = over.half === 'before' ? over.id : siblings[rowIndex + 1]?.workspaceId
@@ -459,6 +501,13 @@ function SessionTree({
     insertWorkspaceBefore(activeDrag.workspaceId, anchor).catch((reason: unknown) => {
       console.warn('workspace reorder rejected:', reason)
     })
+    // The write is durable either way, but recency ordering would render the
+    // drop invisibly. Switching the axis is what makes the gesture legible, and
+    // the notice is what stops it from silently rewriting a setting.
+    if (workspaceOrderBy !== 'manual') {
+      setWorkspaceOrderBy('manual')
+      notifyWorkspaceOrderManual()
+    }
   }
   const childrenByParent = useMemo(() => {
     const rendered = new Set(groups.map(group => group.key))
@@ -1015,6 +1064,7 @@ export function WorkspaceBrowser({
   open,
   requestSessionRename,
   notifyArchivedNotOpenable,
+  notifyWorkspaceOrderManual,
   renameWorkspace, useWorkspaceActionRequest, settleWorkspaceAction,
   deleteWorkspace,
   insertWorkspaceBefore,
@@ -1061,6 +1111,12 @@ export function WorkspaceBrowser({
   const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
   const groupBy = useStore(s => s.groupBy)
   const orderBy = useStore(s => s.orderBy)
+  // Snapshots written before the Workspace axis existed rehydrate without it;
+  // they read as manual, which is the order those snapshots already rendered.
+  const workspaceOrderBy = useStore(s => s.workspaceOrderBy ?? 'manual')
+  // A stable empty array keeps the selector from answering with a fresh
+  // reference on every read of a snapshot that pins nothing.
+  const pinnedWorkspaceIds = useStore(s => s.pinnedWorkspaceIds ?? NO_PINNED_WORKSPACES)
   const showQuickGroups = useStore(s => s.showQuickGroups ?? false)
   // Persisted view blobs written before the archived filter existed rehydrate
   // without the field; they read as the default hide-archived view.
@@ -1401,10 +1457,12 @@ export function WorkspaceBrowser({
             <ViewOptionsMenu
               groupBy={groupBy}
               orderBy={orderBy}
+              workspaceOrderBy={workspaceOrderBy}
               archivedFilter={archivedFilter}
               showQuickGroups={showQuickGroups}
               onGroupPick={actions.setGroupBy}
               onOrderPick={(mode) => { actions.setOrderBy(mode, activeSessionOrders) }}
+              onWorkspaceOrderPick={actions.setWorkspaceOrderBy}
               onArchivedFilterPick={actions.setArchivedFilter}
               onQuickGroupsToggle={() => { actions.setShowQuickGroups(!showQuickGroups) }}
               t={t}
@@ -1576,9 +1634,13 @@ export function WorkspaceBrowser({
                     ungroupedSessionIds={orderedUngroupedSessionIds}
                     workspaceReady={workspaceReady}
                     nestWorkspaces={groupBy === 'workspace-tree'}
-                    animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}`}
+                    workspaceOrderBy={workspaceOrderBy}
+                    pinnedWorkspaceIds={pinnedWorkspaceIds}
+                    animationResetKey={`${groupBy}/${orderBy}/${workspaceOrderBy}/${archivedFilter}`}
                     groupExpansion={groupExpansion}
                     setGroupExpanded={actions.setGroupExpanded}
+                    setWorkspaceOrderBy={actions.setWorkspaceOrderBy}
+                    notifyWorkspaceOrderManual={notifyWorkspaceOrderManual}
                     setSessionOrder={saveSessionOrder}
                     rowState={rowState}
                     onLeaveArchivedOnly={leaveArchivedOnly}

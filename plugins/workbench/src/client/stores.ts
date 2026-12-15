@@ -8,7 +8,9 @@
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { reconcileManualOrder, type ArchivedFilter, type SessionRowState } from './tree.ts'
+import {
+  reconcileManualOrder, type ArchivedFilter, type SessionRowState, type WorkspaceOrderBy,
+} from './tree.ts'
 
 /** Browser-local order account for the hierarchy-free flat Session list. */
 export const FLAT_SESSION_ORDER_KEY = '__flat_session_order__'
@@ -22,6 +24,17 @@ export type SessionOrderBy = 'manual' | 'updated'
 type WorkspaceViewState = {
   groupBy: SessionGroupBy
   orderBy: SessionOrderBy
+  /**
+   * Workspace order axis, independent of `orderBy`. Absent in pre-existing
+   * snapshots (persistence rehydrates by wholesale replacement, not a merge) and
+   * read as `manual`, which is the order those snapshots already rendered.
+   */
+  workspaceOrderBy?: WorkspaceOrderBy
+  /**
+   * Browser-local pinned Workspace ids, most recently pinned first. Absent in
+   * pre-existing snapshots and read as empty.
+   */
+  pinnedWorkspaceIds?: string[]
   /** Show the unread / pinned / running quick folds above the browsing list; absent in older snapshots means hidden. */
   showQuickGroups?: boolean
   /** Explicit group expansion keyed by Workspace identity, including descendants in tree mode. */
@@ -44,6 +57,8 @@ type SessionOrderSource = {
  */
 type WorkspaceViewActions = {
   setGroupBy: (draft: WorkspaceViewState, mode: SessionGroupBy) => void
+  setWorkspaceOrderBy: (draft: WorkspaceViewState, mode: WorkspaceOrderBy) => void
+  toggleWorkspacePin: (draft: WorkspaceViewState, workspaceId: string) => void
   setShowQuickGroups: (draft: WorkspaceViewState, show: boolean) => void
   setOrderBy: (
     draft: WorkspaceViewState,
@@ -87,6 +102,8 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
     init: (): WorkspaceViewState => ({
       groupBy: 'workspace',
       orderBy: 'updated',
+      workspaceOrderBy: 'manual',
+      pinnedWorkspaceIds: [],
       showQuickGroups: false,
       groupExpansion: {},
       sessionOrderByAccount: {},
@@ -95,6 +112,13 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
     persist: 'dsh.workspace.view.v5',
     actions: {
       setGroupBy: (d, mode: SessionGroupBy) => { d.groupBy = mode },
+      setWorkspaceOrderBy: (d, mode: WorkspaceOrderBy) => { d.workspaceOrderBy = mode },
+      toggleWorkspacePin: (d, workspaceId: string) => {
+        const current = d.pinnedWorkspaceIds ?? []
+        d.pinnedWorkspaceIds = current.includes(workspaceId)
+          ? current.filter(id => id !== workspaceId)
+          : [workspaceId, ...current]
+      },
       setShowQuickGroups: (d, show: boolean) => { d.showQuickGroups = show },
       setOrderBy: (d, mode: SessionOrderBy, initialOrders) => {
         if (mode === d.orderBy) return
@@ -110,6 +134,9 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
         d.sessionOrderByAccount = Object.fromEntries(
           Object.entries(d.sessionOrderByAccount).filter(([key]) => retained.has(key)),
         )
+        // A removed Workspace leaves the pin set here, so it cannot resurrect as a
+        // stale leading entry if the same path is ever registered again.
+        d.pinnedWorkspaceIds = (d.pinnedWorkspaceIds ?? []).filter(id => retained.has(id))
         delete (d as WorkspaceViewState & { sessionUpdatedAtByAccount?: unknown }).sessionUpdatedAtByAccount
       },
       syncSessionOrders: (d, orders) => {
