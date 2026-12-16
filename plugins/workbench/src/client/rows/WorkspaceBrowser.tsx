@@ -185,7 +185,11 @@ function ViewOptionsMenu({
             ]
           : [],
         { type: 'separator' as const, id: 'order-by-separator' },
-        { type: 'label' as const, id: 'order-by', text: t('orderBy.label') },
+        {
+          type: 'label' as const,
+          id: 'order-by',
+          text: t(groupBy === 'time' ? 'orderBy.pinnedLabel' : 'orderBy.label'),
+        },
         { id: 'manual', label: t('orderBy.manual'), icon: <IconChevronsUpDownOutlineRegular /> },
         { id: 'updated', label: t('orderBy.updated'), icon: <IconClockOutlineRegular /> },
         { type: 'separator' as const, id: 'archived-filter-separator' },
@@ -855,10 +859,12 @@ function timeBucketLabel(bucket: TimeBucketNode, t: WorkspaceBrowserProps['t']):
 }
 
 /**
- * The "By time" body: the flat list's rows partitioned into local-day buckets.
- * Rows are read-only here — reordering belongs to the flat and workspace
- * views, whose accounts own the saved order — so a bucket keeps the caller's
- * recency or manual order and needs no drag wiring.
+ * The "By time" body: the selected blank Session first, then an optional
+ * leading Pinned section for every visible unarchived pinned Session, then the
+ * remaining rows in local-day buckets, newest first. Pinned rows keep the
+ * selected Session order; buckets always sort by update time. Rows are
+ * read-only here — reordering belongs to the flat and workspace views, whose
+ * accounts own the saved order — so no drag wiring is needed.
  */
 function TimeList({
   list, sessionIds, rowState, onLeaveArchivedOnly, useSessionStatus, useSessionAccess, open, onSessionRenameRequest,
@@ -887,7 +893,7 @@ function TimeList({
 }) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
-  const buckets = useMemo(
+  const { blank, pinned, buckets } = useMemo(
     () => deriveTimeGroups(list, sessionIds, rowState, statuses),
     [list, sessionIds, rowState, statuses],
   )
@@ -895,46 +901,62 @@ function TimeList({
   const currentId = panelActive
     ? undefined
     : Object.values(list.byId).find(session => (session.retainedBy.mainView ?? 0) > 0)?.id
-  const rowCount = buckets.reduce((total, bucket) => total + bucket.sessions.length, 0)
+  const rowCount = blank.length + pinned.length
+    + buckets.reduce((total, bucket) => total + bucket.sessions.length, 0)
+  const renderRow = (node: SessionNode) => (
+    <SessionNodeItem
+      key={node.id}
+      node={node}
+      currentId={currentId}
+      now={now}
+      onOpen={open}
+      onRenameRequest={onSessionRenameRequest}
+      renderSlot={renderSlot}
+      renderFactorySlot={renderFactorySlot}
+      useContextMenu={useContextMenu}
+      useContextMenuTarget={useContextMenuTarget}
+      onReveal={node.id === revealSessionId
+        ? () => { onSessionRevealed(node.id) }
+        : undefined}
+      useSessionAccess={useSessionAccess}
+      home={home}
+      t={t}
+    />
+  )
   return (
     <HoverCardGroup className={clsx(css.treeBody, css.wide)}>
       <AnimatedRows
         className={clsx(css.list, css.flatList)}
         role="tree"
         label={t('section.sessions')}
-        rowKeys={rowCount === 0 ? ['empty'] : buckets.flatMap(bucket => [
-          `bucket:${bucket.key}`,
-          ...bucket.sessions.map(row => `session:${row.id}`),
-        ])}
+        rowKeys={rowCount === 0 ? ['empty'] : [
+          ...blank.map(row => `session:${row.id}`),
+          ...pinned.length === 0 ? [] : [
+            'bucket:pinned',
+            ...pinned.map(row => `session:${row.id}`),
+          ],
+          ...buckets.flatMap(bucket => [
+            `bucket:${bucket.key}`,
+            ...bucket.sessions.map(row => `session:${row.id}`),
+          ]),
+        ]}
         ready={list.phase === 'ready' && workspaceReady}
         resetKey={animationResetKey}
       >
         {rowCount === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
+        {blank.map(renderRow)}
+        {pinned.length > 0 && (
+          <div role="group" aria-label={t('timeGroup.pinned')}>
+            <div className={css.timeBucketHeader} aria-hidden="true">{t('timeGroup.pinned')}</div>
+            {pinned.map(renderRow)}
+          </div>
+        )}
         {buckets.map(bucket => (
           <div key={bucket.key} role="group" aria-label={timeBucketLabel(bucket, t)}>
             <div className={css.timeBucketHeader} aria-hidden="true">{timeBucketLabel(bucket, t)}</div>
-            {bucket.sessions.map((node) => (
-              <SessionNodeItem
-                key={node.id}
-                node={node}
-                currentId={currentId}
-                now={now}
-                onOpen={open}
-                onRenameRequest={onSessionRenameRequest}
-                renderSlot={renderSlot}
-                renderFactorySlot={renderFactorySlot}
-                useContextMenu={useContextMenu}
-                useContextMenuTarget={useContextMenuTarget}
-                onReveal={node.id === revealSessionId
-                  ? () => { onSessionRevealed(node.id) }
-                  : undefined}
-                useSessionAccess={useSessionAccess}
-                home={home}
-                t={t}
-              />
-            ))}
+            {bucket.sessions.map(renderRow)}
           </div>
         ))}
       </AnimatedRows>

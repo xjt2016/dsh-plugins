@@ -339,7 +339,7 @@ function ProjectRow({
       {/* The pin's only entry point is the row menu, so the state it produces
           needs a resting marker: without one, a leading row cannot be told from
           a row the axis happened to sort first. */}
-      {row.pinned && <PinnedIndicator t={t} />}
+      {row.pinned && <PinnedIndicator t={t} kind="workspace" />}
       <span className={css.rowActions}>
         {workspaceMenuTarget !== undefined && (
           renderFactorySlot('contextMenu.button', {
@@ -465,11 +465,20 @@ function SessionStatusDots({ statuses }: { statuses: readonly [SessionStatus, ..
   )
 }
 
-/** Non-interactive pinned-row marker; the enclosing row remains the only action. */
-function PinnedIndicator({ t }: { t: RowTranslate }) {
-  const label = t('row.pinned')
+/**
+ * Non-interactive pinned-row marker; the enclosing row remains the only
+ * action. A pinned Session takes the accent color so a Session pin never reads
+ * as a pinned Workspace, which keeps the neutral resting glyph.
+ */
+function PinnedIndicator({ t, kind }: { t: RowTranslate; kind: 'session' | 'workspace' }) {
+  const label = t(kind === 'session' ? 'row.pinned' : 'row.workspacePinned')
   return (
-    <span className={css.pinIndicator} role="img" aria-label={label} title={label}>
+    <span
+      className={clsx(css.pinIndicator, kind === 'session' && css.pinIndicatorSession)}
+      role="img"
+      aria-label={label}
+      title={label}
+    >
       <IconPinFillRegular size={14} />
     </span>
   )
@@ -731,7 +740,7 @@ export function SessionNodeItem({
             {primaryStatus.trailingLabel ?? timeLabel(row.updatedAt, now, t)}
           </span>
           {renderSlot('sidebar.session.row.trailing', { sessionId: node.id })}
-          {row.pinned && !row.archived && <PinnedIndicator t={t} />}
+          {row.pinned && !row.archived && <PinnedIndicator t={t} kind="session" />}
         </span>
       )}
       {/* The strip's clicks stay in the strip: the trigger and every

@@ -1201,7 +1201,7 @@ it('leaves unnamed history titles empty for locale-owned row labels', () => {
   expect(deriveFlat(sessions, [item.id], noRows, noAttention)[0]?.title).toBe('')
 })
 
-describe('time buckets', () => {
+describe('By time grouping', () => {
   const now = new Date(2026, 11, 13, 15, 0, 0).getTime()
   const today = new Date(2026, 11, 13, 0, 0, 0).getTime()
   const yesterday = new Date(2026, 11, 12, 0, 0, 0).getTime()
@@ -1217,7 +1217,7 @@ describe('time buckets', () => {
     expect(timeBucketOf(now + 60_000, now)).toBe('today')
   })
 
-  it('partitions rows into non-empty buckets in display order', () => {
+  it('partitions ordinary rows into non-empty buckets in display order', () => {
     const sessions = list(
       summary('old', week - 1),
       summary('week', week + 1000),
@@ -1225,15 +1225,131 @@ describe('time buckets', () => {
       summary('today', today + 1000),
     )
     const ids = [sid('today'), sid('yesterday'), sid('week'), sid('old')]
-    const buckets = deriveTimeGroups(sessions, ids, rowState(), noAttention, now)
-    expect(buckets.map(bucket => bucket.key))
+    const groups = deriveTimeGroups(sessions, ids, rowState(), noAttention, now)
+    expect(groups.blank).toEqual([])
+    expect(groups.pinned).toEqual([])
+    expect(groups.buckets.map(bucket => bucket.key))
       .toEqual(['today', 'yesterday', 'week', 'earlier'])
-    expect(buckets.map(bucket => bucket.sessions.map(row => row.id)))
+    expect(groups.buckets.map(bucket => bucket.sessions.map(row => row.id)))
       .toEqual([[sid('today')], [sid('yesterday')], [sid('week')], [sid('old')]])
 
     const recentOnly = deriveTimeGroups(
       sessions, [sid('today'), sid('yesterday')], rowState(), noAttention, now,
     )
-    expect(recentOnly.map(bucket => bucket.key)).toEqual(['today', 'yesterday'])
+    expect(recentOnly.buckets.map(bucket => bucket.key)).toEqual(['today', 'yesterday'])
+  })
+
+  it('leads with the blank row then pinned rows and always sorts buckets newest first', () => {
+    const sessions = withMain(list(
+      { ...summary('blank', today + 500), blank: true },
+      summary('today-old', today + 1000),
+      summary('tie-b', today + 2000),
+      summary('tie-a', today + 2000),
+      summary('today-new', now),
+      summary('yesterday', yesterday + 500),
+      summary('pin-old', week + 1000),
+      summary('pin-new', today + 3000),
+    ), sid('blank'))
+    // Deliberately neither recency nor manual order: the pinned section keeps
+    // this supplied order while buckets ignore it and sort by update time.
+    const ids = [
+      sid('pin-old'), sid('today-old'), sid('yesterday'), sid('tie-b'), sid('blank'),
+      sid('pin-new'), sid('tie-a'), sid('today-new'),
+    ]
+    const groups = deriveTimeGroups(
+      sessions, ids, rowState({ pinned: ['pin-new', 'pin-old'] }), noAttention, now,
+    )
+    expect(groups.blank.map(row => row.id)).toEqual([sid('blank')])
+    expect(groups.pinned.map(row => [row.id, row.pinned])).toEqual([
+      [sid('pin-old'), true], [sid('pin-new'), true],
+    ])
+    expect(groups.buckets.map(bucket => [bucket.key, bucket.sessions.map(row => row.id)])).toEqual([
+      ['today', [sid('today-new'), sid('tie-a'), sid('tie-b'), sid('today-old')]],
+      ['yesterday', [sid('yesterday')]],
+    ])
+  })
+
+  it('keeps every visible unarchived pinned row above time regardless of its activity state', () => {
+    const sessions = withMain(list(
+      { ...summary('blank', today), blank: true },
+      summary('running-pin', week + 1000),
+      summary('waiting-pin', yesterday + 1000),
+      summary('unread-pin', today + 1000),
+      summary('ordinary', today + 2000),
+    ), sid('blank'))
+    const statuses: SessionStatusSnapshot = new Map([
+      [sid('running-pin'), status(undefined, { running: true })],
+      [sid('waiting-pin'), status({
+        key: 'approval:1', kind: 'approval', sessionId: sid('waiting-pin'),
+      } as SessionPendingInteraction)],
+      [sid('unread-pin'), status(undefined, { completionUnread: true })],
+    ])
+    const pinned = ['waiting-pin', 'running-pin', 'unread-pin']
+    const groups = deriveTimeGroups(
+      sessions,
+      [sid('blank'), ...pinned.map(sid), sid('ordinary')],
+      rowState({ pinned }),
+      statuses,
+      now,
+    )
+    expect(groups.blank.map(row => row.id)).toEqual([sid('blank')])
+    expect(groups.pinned.map(row => [
+      row.id, row.pinned, row.running, row.pendingInteraction, row.completed,
+    ])).toEqual([
+      [sid('waiting-pin'), true, false, 'approval', false],
+      [sid('running-pin'), true, true, undefined, false],
+      [sid('unread-pin'), true, false, undefined, true],
+    ])
+    expect(groups.buckets.map(bucket => [
+      bucket.key, bucket.sessions.map(row => row.id),
+    ])).toEqual([['today', [sid('ordinary')]]])
+  })
+
+  it('returns no empty buckets when every visible row leads the list', () => {
+    const sessions = list(summary('pin-today', today + 1000), summary('pin-old', yesterday + 1000))
+    const groups = deriveTimeGroups(
+      sessions, [sid('pin-old'), sid('pin-today')],
+      rowState({ pinned: ['pin-old', 'pin-today'] }), noAttention, now,
+    )
+    expect(groups.pinned.map(row => row.id)).toEqual([sid('pin-old'), sid('pin-today')])
+    expect(groups.buckets).toEqual([])
+    expect(deriveTimeGroups(list(), [], rowState(), noAttention, now))
+      .toEqual({ blank: [], pinned: [], buckets: [] })
+  })
+
+  it('keeps archived rows that are still in the pin set in their time buckets', () => {
+    const sessions = list(
+      summary('active-pin', week + 1000),
+      summary('archived-pin', yesterday + 1000),
+      summary('ordinary', today + 1000),
+    )
+    const ids = [sid('active-pin'), sid('archived-pin'), sid('ordinary')]
+    const pinned = ['active-pin', 'archived-pin']
+    const archivedIds = archived('archived-pin')
+    const shown = deriveTimeGroups(
+      sessions, ids, rowState({ pinned, archived: archivedIds, archivedFilter: 'show' }), noAttention, now,
+    )
+    expect(shown.pinned.map(row => row.id)).toEqual([sid('active-pin')])
+    expect(shown.buckets.map(bucket => [
+      bucket.key, bucket.sessions.map(row => [row.id, row.pinned, row.archived]),
+    ])).toEqual([
+      ['today', [[sid('ordinary'), false, false]]],
+      ['yesterday', [[sid('archived-pin'), false, true]]],
+    ])
+
+    const hidden = deriveTimeGroups(
+      sessions, ids, rowState({ pinned, archived: archivedIds }), noAttention, now,
+    )
+    expect(hidden.pinned.map(row => row.id)).toEqual([sid('active-pin')])
+    expect(hidden.buckets.flatMap(bucket => bucket.sessions.map(row => row.id)))
+      .not.toContain(sid('archived-pin'))
+
+    const onlyArchived = deriveTimeGroups(
+      sessions, ids, rowState({ pinned, archived: archivedIds, archivedFilter: 'only' }), noAttention, now,
+    )
+    expect(onlyArchived.pinned).toEqual([])
+    expect(onlyArchived.buckets.map(bucket => [
+      bucket.key, bucket.sessions.map(row => [row.id, row.pinned, row.archived]),
+    ])).toEqual([['yesterday', [[sid('archived-pin'), false, true]]]])
   })
 })

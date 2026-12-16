@@ -288,6 +288,12 @@
   color: var(--dsw-alias-label-caption);
 }
 
+/* A pinned Session is a different thing from a pinned Workspace: only the
+   Session pin takes the accent, while the Workspace pin stays neutral. */
+.pinIndicatorSession {
+  color: var(--dsw-alias-state-business-primary);
+}
+
 /* Archived rows stay in place but read as inactive: titles drop to
    the caption label step (one step above dimmed, which reads as too faint
    over the sidebar fill). Archived search rows drop their meta line to the

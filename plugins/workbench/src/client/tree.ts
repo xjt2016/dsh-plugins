@@ -788,16 +788,30 @@ export function deriveFlat(
     .map(session => sessionNode(session, statuses, descendants, pinned, archived))
 }
 
-/** Local-calendar day buckets of the time-bucket browsing mode. */
+/** Local-calendar day buckets of the By time browsing mode. */
 export type TimeBucketKey = 'today' | 'yesterday' | 'week' | 'earlier'
 
 /** Display order of the time buckets; empty buckets are omitted. */
 const TIME_BUCKET_ORDER: readonly TimeBucketKey[] = ['today', 'yesterday', 'week', 'earlier']
 
-/** One time-bucket section: a locale-owned label key plus its session rows. */
+/** One time-bucket section: a locale-owned label key plus its ordinary session rows. */
 export interface TimeBucketNode {
   readonly key: TimeBucketKey
   readonly sessions: readonly SessionNode[]
+}
+
+/**
+ * Presentation of the By time list: the provisional blank row leads, pinned
+ * rows leave the calendar for an optional leading section, and ordinary rows
+ * fill the local-day buckets.
+ */
+export interface TimeGroups {
+  /** Selected provisional New Session rows, ahead of the pinned section. */
+  readonly blank: readonly SessionNode[]
+  /** Visible unarchived pinned Sessions in the selected Session order; empty when none. */
+  readonly pinned: readonly SessionNode[]
+  /** Ordinary rows in local-day buckets, newest updated first inside each bucket. */
+  readonly buckets: readonly TimeBucketNode[]
 }
 
 /**
@@ -822,16 +836,19 @@ export function timeBucketOf(updatedAt: number, now: number): TimeBucketKey {
 }
 
 /**
- * Derive the time-bucket browsing list. Rows come from the same flat
- * projection as the single-list view (so pin order and archive visibility
- * apply identically), then partition by local day; the caller's session
- * order is preserved inside each bucket.
+ * Derive the By time browsing list from the flat row projection, so pin and
+ * archive visibility match every other view. The provisional blank row and
+ * pinned rows leave the calendar: blank leads the whole list, then pinned rows
+ * in the caller's Session order. All remaining ordinary rows — including
+ * archived ones still in the pin set — fall into local-day buckets and are
+ * ordered newest updated first there, independently of the caller's order.
+ * Ties break by Session id, like {@link orderByRecency}.
  * @param list - sessions list snapshot.
- * @param sessionIds - complete ordered Session ids.
+ * @param sessionIds - complete ordered Session ids; its pinned order is kept.
  * @param rowState - pin and archive visibility.
  * @param statuses - unified UI status by Session.
  * @param now - reference time for day boundaries, defaulting to this call.
- * @returns non-empty buckets in display order.
+ * @returns the leading blank rows, the optional pinned section, and non-empty buckets in display order.
  */
 export function deriveTimeGroups(
   list: SessionListState,
@@ -839,19 +856,35 @@ export function deriveTimeGroups(
   rowState: SessionRowState,
   statuses: SessionStatuses,
   now: number = Date.now(),
-): TimeBucketNode[] {
+): TimeGroups {
   const rows = deriveFlat(list, sessionIds, rowState, statuses)
-  const buckets = new Map<TimeBucketKey, SessionNode[]>()
+  const blank: SessionNode[] = []
+  const pinned: SessionNode[] = []
+  const ordinary: SessionNode[] = []
   for (const row of rows) {
+    if (row.blank) blank.push(row)
+    else if (row.pinned) pinned.push(row)
+    else ordinary.push(row)
+  }
+  ordinary.sort((a, b) => {
+    if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+  const buckets = new Map<TimeBucketKey, SessionNode[]>()
+  for (const row of ordinary) {
     const key = timeBucketOf(row.updatedAt, now)
     const bucket = buckets.get(key)
     if (bucket === undefined) buckets.set(key, [row])
     else bucket.push(row)
   }
-  return TIME_BUCKET_ORDER.flatMap((key) => {
-    const sessions = buckets.get(key)
-    return sessions === undefined ? [] : [{ key, sessions }]
-  })
+  return {
+    blank,
+    pinned,
+    buckets: TIME_BUCKET_ORDER.flatMap((key) => {
+      const sessions = buckets.get(key)
+      return sessions === undefined ? [] : [{ key, sessions }]
+    }),
+  }
 }
 
 /**

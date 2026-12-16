@@ -6,12 +6,22 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { SessionNodeItem } from '../src/client/rows/Rows.tsx'
-import type { SessionNode } from '../src/client/tree.ts'
+import { zh } from '../src/client/locales.ts'
+import { ProjectRowItem, SessionNodeItem } from '../src/client/rows/Rows.tsx'
+import rowCss from '../src/client/rows/Rows.module.css'
+import type { GroupNode, SessionNode } from '../src/client/tree.ts'
 
 /** The locale seat, reduced to the labels the row reads: all empty, so a row's text is its own. */
 const t = (() => '') as never
+
+/** The real Simplified Chinese labels, for the resting pin text. */
+const zhT = ((key: string, params?: Record<string, string | number>): string => {
+  const template = (zh as Record<string, string>)[key] ?? key
+  if (params === undefined) return template
+  return template.replace(/\{(\w+)\}/g, (match: string, name: string) => name in params ? String(params[name]) : match)
+}) as never
 
 const node = (over: Partial<SessionNode> = {}): SessionNode => ({
   id: 's1' as SessionId,
@@ -37,7 +47,7 @@ afterEach(() => {
 })
 
 /** Mount one row; the slot seats are the shell's, stubbed to draw nothing. */
-function mount(extra: { readonly secondaryLabel?: string } = {}): HTMLElement {
+function mount(extra: { readonly secondaryLabel?: string } & Record<string, unknown> = {}): HTMLElement {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -82,5 +92,53 @@ describe('Session row', () => {
     expect(row.children[1]?.textContent).toBe('alpha')
     // The second line is a label, not a row.
     expect(row.querySelectorAll('[data-row-key]')).toHaveLength(0)
+  })
+
+  it('marks a pinned session with the accent pin and the session-specific label', () => {
+    const row = mount({ node: node({ pinned: true }), t: zhT })
+    const pin = row.querySelector('[role="img"]')
+    expect(pin?.getAttribute('aria-label')).toBe('已置顶会话')
+    expect(pin?.getAttribute('title')).toBe('已置顶会话')
+    expect(pin?.className).toContain(rowCss.pinIndicator)
+    expect(pin?.className).toContain(rowCss.pinIndicatorSession)
+  })
+
+  it('keeps a pinned workspace pin neutral and names the workspace', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    roots.push(root)
+    const ignore = (() => undefined) as never
+    const group: GroupNode = {
+      key: 'ws',
+      workspaceId: 'ws' as WorkspaceId,
+      cwd: '/projects/ws',
+      createdAt: 1,
+      label: 'Workspace one',
+      pinned: true,
+      sessionCount: 0,
+      expanded: true,
+      containsCurrent: false,
+      running: false,
+      completedUnread: false,
+      sessions: [],
+    }
+    act(() => {
+      root.render(createElement(ProjectRowItem, {
+        group,
+        onToggle: ignore,
+        onCreate: ignore,
+        renderFactorySlot: (() => null) as never,
+        useContextMenuTarget: (() => false) as never,
+        useContextMenu: (() => ({ getTriggerProps: () => ({}) })) as never,
+        useWorkspaceAccess: (() => true) as never,
+        t: zhT,
+      } as never))
+    })
+    const pin = host.querySelector('[role="img"]')
+    expect(pin?.getAttribute('aria-label')).toBe('已置顶工作区')
+    expect(pin?.getAttribute('title')).toBe('已置顶工作区')
+    expect(pin?.className).toContain(rowCss.pinIndicator)
+    expect(pin?.className).not.toContain(rowCss.pinIndicatorSession)
   })
 })
